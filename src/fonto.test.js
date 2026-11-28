@@ -760,6 +760,100 @@ test("DITA topic: bold text renders as Markdown bold", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Render warnings (empty pages, skipped elements) — emitted as structured
+// JSON logs with severity WARNING, picked up by Cloud Logging on Cloud Run
+// ---------------------------------------------------------------------------
+
+function captureWarnings(fn) {
+  const warnings = [];
+  const original = console.log;
+  console.log = (line) => { try { warnings.push(JSON.parse(line)); } catch { /* not a structured log */ } };
+  try { fn(); } finally { console.log = original; }
+  return warnings.filter(w => w.severity === "WARNING");
+}
+
+test("warning: a page that renders empty logs an empty_page warning with slug and root element", () => {
+  // <operation> is neither <type> nor DITA, so this is what a real operations
+  // page (e.g. open-operations-browser-modal-*) renders to: header only.
+  const xml = `<operation>
+    <name>open-operations-browser-modal</name>
+    <summary><paragraph>Opens the operations browser.</paragraph></summary>
+    <arguments><type><name>operations</name><description><paragraph>The operations to show.</paragraph></description></type></arguments>
+    <steps><step>OperationsBrowserModal</step></steps>
+  </operation>`;
+  const warnings = captureWarnings(() => xmlToMarkdown(xml, "open-operations-browser-modal-6aeb94d72df3"));
+  const empty = warnings.filter(w => w.type === "empty_page");
+  assert.equal(empty.length, 1);
+  assert.equal(empty[0].slug, "open-operations-browser-modal-6aeb94d72df3");
+  assert.equal(empty[0].rootElement, "operation");
+  const skipped = warnings.filter(w => w.type === "element_skipped").map(w => w.element);
+  assert.ok(skipped.includes("summary"), "summary should be reported as skipped");
+  assert.ok(skipped.includes("arguments"), "arguments should be reported as skipped");
+  assert.ok(skipped.includes("steps"), "steps should be reported as skipped");
+});
+
+test("warning: a page with real content logs no warnings", () => {
+  const xml = `<topic id="t1"><title>Overview</title><body><p>Some text.</p></body></topic>`;
+  const warnings = captureWarnings(() => xmlToMarkdown(xml, "guide/overview"));
+  assert.deepEqual(warnings, []);
+});
+
+test("warning: unhandled body element with text is logged as skipped, textless elements are not", () => {
+  const xml = `<topic id="t1"><title>Root</title>
+    <topic id="t2"><title>Sub</title><body>
+      <p>Kept.</p>
+      <dl><dlentry><dt>Term</dt><dd>Definition text.</dd></dlentry></dl>
+      <image href="pic.png"/>
+    </body></topic>
+  </topic>`;
+  const warnings = captureWarnings(() => xmlToMarkdown(xml, "guide/dl"));
+  const skipped = warnings.filter(w => w.type === "element_skipped");
+  assert.equal(skipped.length, 1);
+  assert.equal(skipped[0].element, "dl");
+  assert.equal(skipped[0].context, "body");
+  assert.equal(skipped[0].slug, "guide/dl");
+  assert.match(skipped[0].text, /Definition text/);
+});
+
+test("warning: unhandled root child of an API page (related-links) is logged as skipped", () => {
+  const xml = `<type>
+    <name>MyApi</name>
+    <description><paragraph>Docs.</paragraph></description>
+    <related-links><link reference="/latest/other-abc">Other</link></related-links>
+  </type>`;
+  const warnings = captureWarnings(() => xmlToMarkdown(xml, "api/my-api"));
+  const skipped = warnings.filter(w => w.type === "element_skipped");
+  assert.equal(skipped.length, 1);
+  assert.equal(skipped[0].element, "related-links");
+  assert.equal(skipped[0].context, "root");
+  assert.equal(warnings.filter(w => w.type === "empty_page").length, 0);
+});
+
+test("warning: member without a name is logged as skipped", () => {
+  const xml = `<type>
+    <name>MyApi</name>
+    <description><paragraph>Docs.</paragraph></description>
+    <members><type><description><paragraph>Orphan member docs.</paragraph></description></type></members>
+  </type>`;
+  const warnings = captureWarnings(() => xmlToMarkdown(xml, "api/my-api"));
+  const skipped = warnings.filter(w => w.type === "element_skipped");
+  assert.equal(skipped.length, 1);
+  assert.equal(skipped[0].context, "members");
+});
+
+test("warning: non-paragraph/list child of a description is logged as skipped", () => {
+  const xml = `<type>
+    <name>MyApi</name>
+    <description><paragraph>Docs.</paragraph><note><p>A note inside a description.</p></note></description>
+  </type>`;
+  const warnings = captureWarnings(() => xmlToMarkdown(xml, "api/my-api"));
+  const skipped = warnings.filter(w => w.type === "element_skipped");
+  assert.equal(skipped.length, 1);
+  assert.equal(skipped[0].element, "note");
+  assert.equal(skipped[0].context, "description");
+});
+
+// ---------------------------------------------------------------------------
 // mcp.js exports
 // ---------------------------------------------------------------------------
 

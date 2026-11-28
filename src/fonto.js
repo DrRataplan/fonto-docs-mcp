@@ -19,6 +19,56 @@ const str  = (expr, node) => evaluateXPathToString(expr, node);
 const strs = (expr, node) => evaluateXPathToStrings(expr, node);
 const nodes = (expr, node) => evaluateXPathToNodes(expr, node);
 
+// ---------------------------------------------------------------------------
+// Render diagnostics — structured JSON on stdout with an explicit `severity`
+// field, which the Cloud Logging agent on Cloud Run records as WARNING.
+// ---------------------------------------------------------------------------
+
+// Set while xmlToMarkdown renders (rendering is synchronous), so nested
+// helpers can attribute warnings to the page being rendered.
+let renderContext = null;
+
+function logWarning(event) {
+  console.log(JSON.stringify({
+    severity: "WARNING",
+    timestamp: new Date().toISOString(),
+    ...renderContext,
+    ...event,
+  }));
+}
+
+// Warns when a renderer skips an element that carries text — i.e. when
+// content would be silently dropped from the rendered page. Elements without
+// text (images, empty containers) are ignored to keep the signal useful.
+function warnSkippedElement(node, context) {
+  const text = str(".", node).replace(/\s+/g, " ").trim();
+  if (!text) return;
+  logWarning({
+    type: "element_skipped",
+    element: node.localName,
+    parent: node.parentNode?.localName,
+    context,
+    text: text.slice(0, 200),
+  });
+}
+
+function warnUnhandledChildren(node, handled, context) {
+  for (const child of nodes("*", node)) {
+    if (!handled.has(child.localName)) warnSkippedElement(child, context);
+  }
+}
+
+// A page rendering to nothing but its `# title` / `Source:` header means the
+// renderer found no content it knows how to render (e.g. <operation> pages,
+// which are neither <type> nor DITA) — warn so it shows up in the logs.
+function warnIfEmptyRender(markdown) {
+  const hasContent = markdown.split("\n").some(line => {
+    const t = line.trim();
+    return t !== "" && !t.startsWith("#") && !t.startsWith("Source:");
+  });
+  if (!hasContent) logWarning({ type: "empty_page", message: "page rendered to an empty body (only the title/source header)" });
+}
+
 function renderInline(node) {
   let result = "";
   for (const child of nodes("node()", node)) {
@@ -137,17 +187,20 @@ function renderSimpletable(table, lines) {
 }
 
 function renderDescriptionInto(descNode, lines) {
-  for (const child of nodes("paragraph | list", descNode)) {
+  for (const child of nodes("*", descNode)) {
     if (child.localName === "paragraph") {
       lines.push(renderInline(child));
       lines.push("");
-    } else {
+    } else if (child.localName === "list") {
       for (const item of nodes("list-item", child)) {
         const paras = nodes("paragraph", item);
         const text = paras.length ? paras.map(p => renderInline(p)).join(" ") : renderInline(item);
         if (text) lines.push(`- ${text}`);
       }
       lines.push("");
+    } else if (child.localName !== "codeblock") {
+      // codeblocks are rendered under Examples; anything else is dropped
+      warnSkippedElement(child, "description");
     }
   }
 }
@@ -201,6 +254,8 @@ function renderApiPage(root, slug) {
   lines.push(`Source: ${BASE}/latest/${slug}`);
   lines.push("");
 
+  warnUnhandledChildren(root, new Set(["name", "source", "restrict", "description", "overloads", "arguments", "return", "members", "codeblock", "inbound-references"]), "root");
+
   const name = str("name", root);
   if (name) { lines.push(`## ${name}`); lines.push(""); }
 
@@ -224,7 +279,7 @@ function renderApiPage(root, slug) {
       lines.push("");
       for (const arg of firstArgs) {
         const argName = str("name", arg);
-        if (!argName) continue;
+        if (!argName) { warnSkippedElement(arg, "arguments"); continue; }
         const isOptional = str("restrict/@optional", arg) === "true";
         lines.push(`### \`${argName}\``);
         if (isOptional) lines.push("*Optional*");
@@ -268,7 +323,7 @@ function renderApiPage(root, slug) {
     lines.push("");
     for (const arg of rootArgs) {
       const argName = str("name", arg);
-      if (!argName) continue;
+      if (!argName) { warnSkippedElement(arg, "arguments"); continue; }
       const isOptional = str("restrict/@optional", arg) === "true";
       lines.push(`### \`${argName}\``);
       lines.push(isOptional ? "*Optional*" : "*Required*");
@@ -297,7 +352,7 @@ function renderApiPage(root, slug) {
 
   for (const member of nodes("members/type", root)) {
     const mName = str("name", member);
-    if (!mName) continue;
+    if (!mName) { warnSkippedElement(member, "members"); continue; }
 
     lines.push(`### \`${mName}\``);
 
@@ -388,6 +443,7 @@ function renderApiPage(root, slug) {
 // ---------------------------------------------------------------------------
 
 const BODY_ELEMENTS = "local-name()='body' or local-name()='taskbody' or local-name()='refbody' or local-name()='conbody'";
+const BODY_LOCAL_NAMES = new Set(["body", "taskbody", "refbody", "conbody"]);
 
 function renderBodyContent(body, lines) {
   for (const child of nodes("*", body)) {
@@ -434,8 +490,10 @@ function renderBodyContent(body, lines) {
       const sTitle = str("title", child);
       if (sTitle) { lines.push(`**${sTitle.trim()}**`); lines.push(""); }
       renderBodyContent(child, lines);
+    } else {
+      // Other element types (untitled/image-only figs, dl, raw comments, ...) are skipped.
+      warnSkippedElement(child, "body");
     }
-    // Other element types (untitled/image-only figs, dl, raw comments, ...) are skipped.
   }
 }
 
@@ -463,17 +521,25 @@ function renderDitaPage(root, slug) {
   lines.push(`Source: ${BASE}/latest/${slug}`);
   lines.push("");
 
+  // Root-level elements this renderer does not handle — e.g. everything on an
+  // <operation> page (name, summary, arguments, steps) — would be silently
+  // dropped, so warn for each that carries content.
+  warnUnhandledChildren(root, new Set(["title", "shortdesc", "prolog", "inbound-references", "topic", ...BODY_LOCAL_NAMES]), "root");
+
   const shortdesc = str("shortdesc", root);
   if (shortdesc) { lines.push(`> ${shortdesc.trim()}`); lines.push(""); }
 
   // body / taskbody / refbody / conbody — handle all DITA body types
   const body = nodes(`*[${BODY_ELEMENTS}]`, root)[0];
   if (body) {
+    warnUnhandledChildren(body, new Set(["note", "section", "steps", "p", "simpletable", "fig", "codeblock"]), "body");
+
     // Top-level notes (e.g. a callout directly under <body>, before any section)
     for (const note of nodes("note", body)) renderNote(note, lines);
 
     // Sections with titles
     for (const section of nodes("*[local-name()='section']", body)) {
+      warnUnhandledChildren(section, new Set(["title", "p", "steps", "ol", "simpletable", "fig", "codeblock"]), "section");
       const sTitle = str("title", section);
       if (sTitle) { lines.push(`### ${sTitle.trim()}`); lines.push(""); }
       for (const p of nodes("p", section)) { const t = renderInline(p); if (t) { lines.push(t); lines.push(""); } }
@@ -545,9 +611,16 @@ function renderDitaPage(root, slug) {
 export function xmlToMarkdown(xml, slug) {
   const doc = parseXmlDocument(xml);
   const root = doc.documentElement;
-  return root.localName === "type"
-    ? renderApiPage(root, slug)
-    : renderDitaPage(root, slug);
+  renderContext = { slug, rootElement: root.localName };
+  try {
+    const markdown = root.localName === "type"
+      ? renderApiPage(root, slug)
+      : renderDitaPage(root, slug);
+    warnIfEmptyRender(markdown);
+    return markdown;
+  } finally {
+    renderContext = null;
+  }
 }
 
 // ---------------------------------------------------------------------------
