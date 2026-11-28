@@ -81,7 +81,9 @@ function renderInline(node) {
     } else if (child.localName === "link") {
       const href = str("@reference", child);
       const text = renderInline(child).trim();
-      result += href ? `[${text}](${BASE}${href})` : text;
+      if (!href) result += text;
+      else if (/^https?:\/\//.test(href) || href.startsWith("mailto:")) result += `[${text}](${href})`;
+      else result += `[${text}](${BASE}${href})`;
     } else if (child.localName === "xref") {
       const href = str("@href", child);
       const text = renderInline(child).trim() || href;
@@ -198,7 +200,10 @@ function renderDescriptionInto(descNode, lines) {
         if (text) lines.push(`- ${text}`);
       }
       lines.push("");
-    } else if (child.localName !== "codeblock") {
+    } else if (child.localName === "heading") {
+      const t = renderInline(child);
+      if (t) { lines.push(`**${t}**`); lines.push(""); }
+    } else if (child.localName !== "codeblock" && child.localName !== "code-block") {
       // codeblocks are rendered under Examples; anything else is dropped
       warnSkippedElement(child, "description");
     }
@@ -246,6 +251,29 @@ function renderReturnType(restrictNode) {
   const typeStr = renderTypeFromRestrict(restrictNode);
   if (!typeStr || str("@optional", restrictNode) !== "true") return typeStr;
   return /[|]|=>/.test(typeStr) ? `(${typeStr})?` : `${typeStr}?`;
+}
+
+// Renders a list of <arguments><type>…</type></arguments> entries (function
+// parameters, component props, operation data) under the given heading.
+function renderArgumentList(args, lines, heading) {
+  if (!args.length) return;
+  lines.push(heading);
+  lines.push("");
+  for (const arg of args) {
+    const argName = str("name", arg);
+    if (!argName) { warnSkippedElement(arg, "arguments"); continue; }
+    const isOptional = str("restrict/@optional", arg) === "true";
+    lines.push(`### \`${argName}\``);
+    lines.push(isOptional ? "*Optional*" : "*Required*");
+    lines.push("");
+    const restrictNode = nodes("restrict", arg)[0];
+    if (restrictNode) {
+      const typeStr = renderTypeFromRestrict(restrictNode);
+      if (typeStr) { lines.push(`**Type:** \`${typeStr}\``); lines.push(""); }
+    }
+    const argDesc = nodes("description", arg)[0];
+    if (argDesc) renderDescriptionInto(argDesc, lines);
+  }
 }
 
 function renderApiPage(root, slug) {
@@ -317,26 +345,7 @@ function renderApiPage(root, slug) {
 
   // Component props (root-level <arguments>); XPath functions call these parameters
   const isXPathFunction = /custom-xpath-functions/.test(source);
-  const rootArgs = nodes("arguments/type", root);
-  if (rootArgs.length) {
-    lines.push(isXPathFunction ? "## Parameters" : "## Component props");
-    lines.push("");
-    for (const arg of rootArgs) {
-      const argName = str("name", arg);
-      if (!argName) { warnSkippedElement(arg, "arguments"); continue; }
-      const isOptional = str("restrict/@optional", arg) === "true";
-      lines.push(`### \`${argName}\``);
-      lines.push(isOptional ? "*Optional*" : "*Required*");
-      lines.push("");
-      const restrictNode = nodes("restrict", arg)[0];
-      if (restrictNode) {
-        const typeStr = renderTypeFromRestrict(restrictNode);
-        if (typeStr) { lines.push(`**Type:** \`${typeStr}\``); lines.push(""); }
-      }
-      const argDesc = nodes("description", arg)[0];
-      if (argDesc) renderDescriptionInto(argDesc, lines);
-    }
-  }
+  renderArgumentList(nodes("arguments/type", root), lines, isXPathFunction ? "## Parameters" : "## Component props");
 
   // Root-level return type (non-overloaded functions, e.g. XPath functions)
   const rootRetRestrictNode = nodes("return/type/restrict", root)[0];
@@ -408,7 +417,7 @@ function renderApiPage(root, slug) {
   }
 
   // Code examples
-  const codeBlocks = strs("//codeblock", root);
+  const codeBlocks = strs("//code-block | //codeblock", root);
   if (codeBlocks.length) {
     lines.push("## Examples"); lines.push("");
     for (const code of codeBlocks) {
@@ -421,6 +430,103 @@ function renderApiPage(root, slug) {
   for (const href of strs("//@reference[starts-with(., '/latest/')]", root)) {
     const base = href.split("#")[0];
     // Fragment anchors on this page are opaque UUIDs pointing to members already rendered above
+    if (base.endsWith(slug) || seen.has(base)) continue;
+    if (!seen.size) lines.push("## Related pages");
+    seen.add(base);
+    lines.push(`- ${base.replace(/^\/latest\//, "")}`);
+  }
+  if (seen.size) lines.push("");
+
+  return lines.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// Operation page renderer  (root element: <operation> | <operation-step>)
+//
+// Operation pages are neither <type> nor DITA: they carry a <summary>, a
+// <description>, optional <user-facing> UI metadata, typed <arguments>
+// (operation data), the <steps> pipeline, and <inbound-references>.
+// ---------------------------------------------------------------------------
+
+function renderOperationPage(root, slug) {
+  const lines = [];
+  lines.push(`# ${slug}`);
+  lines.push(`Source: ${BASE}/latest/${slug}`);
+  lines.push("");
+
+  warnUnhandledChildren(root, new Set(["name", "source", "summary", "description", "user-facing", "arguments", "return", "steps", "codeblock", "code-block", "inbound-references", "related-links"]), "root");
+
+  const name = str("name", root);
+  if (name) { lines.push(`## ${name}`); lines.push(""); }
+
+  const stepType = str("@type", root);
+  if (stepType) { lines.push(`*Step type: ${stepType}*`); lines.push(""); }
+
+  const source = str("source", root);
+  if (source) { lines.push(`*Source file: \`${source.trim()}\`*`); lines.push(""); }
+
+  const summary = nodes("summary", root)[0];
+  if (summary) {
+    const paras = nodes("paragraph", summary);
+    const texts = (paras.length ? paras.map(p => renderInline(p)) : [renderInline(summary)]).filter(Boolean);
+    for (const t of texts) lines.push(`> ${t}`);
+    if (texts.length) lines.push("");
+  }
+
+  const description = nodes("description", root)[0];
+  if (description) renderDescriptionInto(description, lines);
+
+  const userFacing = nodes("user-facing", root)[0];
+  if (userFacing) {
+    const label = str("label", userFacing).trim();
+    const desc = str("description", userFacing).trim();
+    const icon = str("icon", userFacing).trim();
+    if (label || desc || icon) {
+      lines.push("## User-facing");
+      lines.push("");
+      if (label) lines.push(`- **Label:** ${label}`);
+      if (desc) lines.push(`- **Description:** ${desc}`);
+      if (icon) lines.push(`- **Icon:** \`${icon}\``);
+      lines.push("");
+    }
+  }
+
+  renderArgumentList(nodes("arguments/type", root), lines, "## Parameters");
+
+  // Root-level return type (<operation-step> transforms return step data)
+  const rootRetRestrictNode = nodes("return/type/restrict", root)[0];
+  const rootRetTypeStr = rootRetRestrictNode ? renderReturnType(rootRetRestrictNode) : "";
+  const rootRetDesc = str("return/type/description/paragraph[1]", root).trim();
+  if (rootRetTypeStr) {
+    lines.push(`**Returns:** \`${rootRetTypeStr}\`${rootRetDesc ? ` — ${rootRetDesc}` : ""}`);
+    lines.push("");
+  } else if (rootRetDesc) {
+    lines.push(`**Returns:** ${rootRetDesc}`);
+    lines.push("");
+  }
+
+  const steps = nodes("steps/step", root);
+  if (steps.length) {
+    lines.push("## Steps");
+    lines.push("");
+    for (const step of steps) {
+      const t = str(".", step).trim();
+      if (t) lines.push(`- \`${t}\``);
+    }
+    lines.push("");
+  }
+
+  const codeBlocks = strs("//code-block | //codeblock", root);
+  if (codeBlocks.length) {
+    lines.push("## Examples"); lines.push("");
+    for (const code of codeBlocks) {
+      lines.push("```"); lines.push(code.trim()); lines.push("```"); lines.push("");
+    }
+  }
+
+  const seen = new Set();
+  for (const href of strs("//@reference[starts-with(., '/latest/')]", root)) {
+    const base = href.split("#")[0];
     if (base.endsWith(slug) || seen.has(base)) continue;
     if (!seen.size) lines.push("## Related pages");
     seen.add(base);
@@ -615,7 +721,9 @@ export function xmlToMarkdown(xml, slug) {
   try {
     const markdown = root.localName === "type"
       ? renderApiPage(root, slug)
-      : renderDitaPage(root, slug);
+      : root.localName === "operation" || root.localName === "operation-step"
+        ? renderOperationPage(root, slug)
+        : renderDitaPage(root, slug);
     warnIfEmptyRender(markdown);
     return markdown;
   } finally {
