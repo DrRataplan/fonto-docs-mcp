@@ -773,19 +773,19 @@ function captureWarnings(fn) {
 }
 
 test("warning: a page that renders empty logs an empty_page warning with slug and root element", () => {
-  // <operation> is neither <type> nor DITA, so this is what a real operations
-  // page (e.g. open-operations-browser-modal-*) renders to: header only.
-  const xml = `<operation>
-    <name>open-operations-browser-modal</name>
-    <summary><paragraph>Opens the operations browser.</paragraph></summary>
-    <arguments><type><name>operations</name><description><paragraph>The operations to show.</paragraph></description></type></arguments>
-    <steps><step>OperationsBrowserModal</step></steps>
-  </operation>`;
-  const warnings = captureWarnings(() => xmlToMarkdown(xml, "open-operations-browser-modal-6aeb94d72df3"));
+  // An unknown root element is neither <type>, <operation>, nor DITA, so it
+  // renders to the header only and its children are reported as skipped.
+  const xml = `<custom-widget>
+    <name>my-widget</name>
+    <summary><paragraph>Opens the widget.</paragraph></summary>
+    <arguments><type><name>options</name><description><paragraph>The options.</paragraph></description></type></arguments>
+    <steps><step>MyWidget</step></steps>
+  </custom-widget>`;
+  const warnings = captureWarnings(() => xmlToMarkdown(xml, "my-widget-abc"));
   const empty = warnings.filter(w => w.type === "empty_page");
   assert.equal(empty.length, 1);
-  assert.equal(empty[0].slug, "open-operations-browser-modal-6aeb94d72df3");
-  assert.equal(empty[0].rootElement, "operation");
+  assert.equal(empty[0].slug, "my-widget-abc");
+  assert.equal(empty[0].rootElement, "custom-widget");
   const skipped = warnings.filter(w => w.type === "element_skipped").map(w => w.element);
   assert.ok(skipped.includes("summary"), "summary should be reported as skipped");
   assert.ok(skipped.includes("arguments"), "arguments should be reported as skipped");
@@ -851,6 +851,106 @@ test("warning: non-paragraph/list child of a description is logged as skipped", 
   assert.equal(skipped.length, 1);
   assert.equal(skipped[0].element, "note");
   assert.equal(skipped[0].context, "description");
+});
+
+// ---------------------------------------------------------------------------
+// Operation page tests  (<operation> | <operation-step> root)
+// ---------------------------------------------------------------------------
+
+test("operation page: renders name, source, summary, description, user-facing, parameters, steps, examples and related pages", () => {
+  const xml = `<operation sdk="true">
+    <name>delete-node</name>
+    <source>fontoxml-base-flow/src/operations.json</source>
+    <summary><paragraph>Delete the node referenced by the <code-phrase>contextNodeId</code-phrase> parameter.</paragraph></summary>
+    <description>
+      <paragraph>Use the trash-can icon for any operation that uses this operation.</paragraph>
+      <heading level="1">Example</heading>
+      <code-block>{"delete-my-node": { "steps": { "type": "operation/delete-node" } }}</code-block>
+    </description>
+    <user-facing><label localized="true">Delete</label><description localized="true">Delete the node.</description><icon>trash-can</icon></user-facing>
+    <arguments>
+      <type id="id-1">
+        <name>contextNodeId</name>
+        <restrict><type reference="/latest/nodeid-6f23070e6f8f"><name>NodeId</name></type></restrict>
+        <description><paragraph>The node which will be deleted.</paragraph></description>
+      </type>
+      <type id="id-2">
+        <name>optionalThing</name>
+        <restrict optional="true"><type base="string"/></restrict>
+      </type>
+    </arguments>
+    <steps><step unresolved="true">delete-node</step></steps>
+    <inbound-references><inbound-reference reference="/latest/operations-5a5f9ba5c6d8" type="dita">Operations</inbound-reference></inbound-references>
+  </operation>`;
+  const md = xmlToMarkdown(xml, "delete-node-d653715c7235");
+  assert.match(md, /^# delete-node-d653715c7235/);
+  assert.match(md, /Source: https:\/\/documentation\.fontoxml\.com\/latest\/delete-node-d653715c7235/);
+  assert.match(md, /## delete-node/);
+  assert.match(md, /\*Source file: `fontoxml-base-flow\/src\/operations\.json`\*/);
+  assert.match(md, /> Delete the node referenced by the `contextNodeId` parameter\./);
+  assert.match(md, /Use the trash-can icon for any operation that uses this operation\./);
+  assert.match(md, /\*\*Example\*\*/);
+  assert.match(md, /## User-facing/);
+  assert.match(md, /- \*\*Label:\*\* Delete/);
+  assert.match(md, /- \*\*Description:\*\* Delete the node\./);
+  assert.match(md, /- \*\*Icon:\*\* `trash-can`/);
+  assert.match(md, /## Parameters/);
+  assert.match(md, /### `contextNodeId`/);
+  assert.match(md, /\*Required\*/);
+  assert.match(md, /\*\*Type:\*\* `NodeId`/);
+  assert.match(md, /The node which will be deleted\./);
+  assert.match(md, /### `optionalThing`/);
+  assert.match(md, /\*Optional\*/);
+  assert.match(md, /\*\*Type:\*\* `string`/);
+  assert.match(md, /## Steps/);
+  assert.match(md, /- `delete-node`/);
+  assert.match(md, /## Examples/);
+  assert.match(md, /## Examples\n\n```\n{\"delete-my-node\":[\s\S]*operation\/delete-node[\s\S]*\n```/);
+  assert.match(md, /## Related pages/);
+  assert.match(md, /- operations-5a5f9ba5c6d8/);
+});
+
+test("operation page: renders without any warnings", () => {
+  const xml = `<operation>
+    <name>merge-selected-cells</name>
+    <source>fontoxml-table-flow/src/operations.json</source>
+    <summary><paragraph>Merge the selected cells.</paragraph></summary>
+    <steps><step unresolved="true">merge-selected-cells</step></steps>
+  </operation>`;
+  const warnings = captureWarnings(() => xmlToMarkdown(xml, "merge-selected-cells-e4624365c937"));
+  assert.deepEqual(warnings, []);
+});
+
+test("operation-step page: renders the step type attribute, source file, summary, description and return type", () => {
+  const xml = `<operation-step type="transform">
+    <name>setContextNodeIdToSelectionAncestor</name>
+    <source export="default">fontoxml-base-flow/src/transforms/setContextNodeIdToSelectionAncestor.ts</source>
+    <summary><paragraph>Set the <code-phrase>contextNodeId</code-phrase> step data.</paragraph></summary>
+    <description><paragraph>Commonly used in operations triggered from the toolbar.</paragraph></description>
+    <return>
+      <type>
+        <restrict><type base="OperationStepData"/></restrict>
+        <description><paragraph>The step data with contextNodeId set.</paragraph></description>
+      </type>
+    </return>
+  </operation-step>`;
+  const md = xmlToMarkdown(xml, "setcontextnodeidtoselectionancestor-6cdc9efba01b");
+  assert.match(md, /## setContextNodeIdToSelectionAncestor/);
+  assert.match(md, /\*Step type: transform\*/);
+  assert.match(md, /\*Source file: `fontoxml-base-flow\/src\/transforms\/setContextNodeIdToSelectionAncestor\.ts`\*/);
+  assert.match(md, /> Set the `contextNodeId` step data\./);
+  assert.match(md, /Commonly used in operations triggered from the toolbar\./);
+  assert.match(md, /\*\*Returns:\*\* `OperationStepData` — The step data with contextNodeId set\./);
+});
+
+test("operation page: link with an absolute URL is not prefixed with the docs base", () => {
+  const xml = `<operation>
+    <name>table-insert</name>
+    <description><paragraph>If needed, <link reference="https://xpath.playground.fontoxml.com/?x=1">consider using XQuery</link>.</paragraph></description>
+  </operation>`;
+  const md = xmlToMarkdown(xml, "table-insert-df77dfdbc80c");
+  assert.match(md, /\[consider using XQuery\]\(https:\/\/xpath\.playground\.fontoxml\.com\/\?x=1\)/);
+  assert.doesNotMatch(md, /documentation\.fontoxml\.comhttps/);
 });
 
 // ---------------------------------------------------------------------------

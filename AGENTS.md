@@ -22,12 +22,13 @@ npm test         # unit tests via Node.js built-in test runner
 
 ## XML → Markdown pipeline
 
-Fonto XML has two document shapes:
+Fonto XML has three document shapes:
 
 - **API pages** — root element is `<type>`. Rendered by `renderApiPage()`: extracts members, parameters, return types, descriptions, code examples, and cross-references.
+- **Operation pages** — root element is `<operation> | <operation-step>`. Rendered by `renderOperationPage()`: extracts name, summary, description, user-facing UI metadata, typed arguments (operation data), return type, steps, code examples, and cross-references.
 - **DITA pages** — root element is `topic | task | concept | reference`. Rendered by `renderDitaPage()`: extracts title, shortdesc, body sections, steps, and code examples.
 
-`xmlToMarkdown(xml, slug)` is the entry point — it dispatches based on root element name.
+`xmlToMarkdown(xml, slug)` is the entry point — it dispatches based on root element name. While rendering it logs WARNING-severity diagnostics as structured JSON on stdout (picked up by Cloud Logging): `empty_page` when a page renders to nothing beyond the title/source header, and `element_skipped` whenever an element carrying text is dropped.
 
 ## Caching
 
