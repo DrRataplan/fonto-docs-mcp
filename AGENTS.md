@@ -38,10 +38,10 @@ Page content (`get_fonto_page`) is cached in-process for 10 minutes (max 200 ent
 
 Deployed to Google Cloud Run via `.github/workflows/deploy.yml` using Workload Identity Federation (no stored service account keys). The live server is at `https://fonto-docs.elliat.nl/`.
 
-Every push to `main` triggers three parallel pipelines after the test gate:
+Every push to `main` triggers these pipelines after the test gate:
 1. **deploy-gcp** — builds a Docker image, pushes to Artifact Registry, deploys to Cloud Run
-2. **notify-smithery** — PATCHes the Smithery listing after deploy-gcp succeeds
-3. **release-npm** — runs semantic-release, publishes to npm via OIDC (no stored token)
+2. **release-npm** — runs semantic-release on Node 26 (pinned; `latest` breaks semantic-release), publishes to npm via OIDC (no stored token)
+3. **publish-mcp-registry** — publishes `server.json` to the MCP Registry once deploy-gcp and release-npm succeed
 
 ## Commit conventions
 
