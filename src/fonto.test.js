@@ -894,18 +894,51 @@ test("warning: unhandled body element with text is logged as skipped, textless e
   assert.match(skipped[0].text, /Definition text/);
 });
 
-test("warning: unhandled root child of an API page (related-links) is logged as skipped", () => {
+test("warning: unhandled root child of an API page (see-also) is logged as skipped", () => {
   const xml = `<type>
     <name>MyApi</name>
     <description><paragraph>Docs.</paragraph></description>
-    <related-links><link reference="/latest/other-abc">Other</link></related-links>
+    <see-also><link reference="/latest/other-abc">Other</link></see-also>
   </type>`;
   const warnings = captureWarnings(() => xmlToMarkdown(xml, "api/my-api"));
   const skipped = warnings.filter(w => w.type === "element_skipped");
   assert.equal(skipped.length, 1);
-  assert.equal(skipped[0].element, "related-links");
+  assert.equal(skipped[0].element, "see-also");
   assert.equal(skipped[0].context, "root");
   assert.equal(warnings.filter(w => w.type === "empty_page").length, 0);
+});
+
+test("API page: related-links render internal targets once as related pages and external ones as links, without a skip warning", () => {
+  const xml = `<type>
+    <name>MyApi</name>
+    <description><paragraph>Docs.</paragraph></description>
+    <related-links>
+      <related-link><paragraph><link reference="/latest/blueprint-31a709967c69">Blueprint</link></paragraph></related-link>
+      <related-link><paragraph><link reference="https://developer.mozilla.org/en/docs/Web/API/Node">MDN Node</link></paragraph></related-link>
+    </related-links>
+  </type>`;
+  let md;
+  const warnings = captureWarnings(() => { md = xmlToMarkdown(xml, "api/my-api"); });
+  assert.match(md, /## Related pages\n- blueprint-31a709967c69\n/);
+  assert.equal(md.match(/blueprint-31a709967c69/g).length, 1, "internal target should be listed exactly once");
+  assert.match(md, /## External links\n\n- \[MDN Node\]\(https:\/\/developer\.mozilla\.org\/en\/docs\/Web\/API\/Node\)\n/);
+  assert.deepEqual(warnings.filter(w => w.type === "element_skipped"), []);
+});
+
+test("DITA topic: related-links render as related pages plus external links, without a skip warning", () => {
+  const xml = `<topic id="t1">
+    <title>Guide</title>
+    <body><p>Some text.</p></body>
+    <related-links>
+      <related-link><paragraph><link reference="/latest/fonto-editor-352846dc93f6">Fonto Editor</link></paragraph></related-link>
+      <related-link><paragraph><link reference="https://example.com/docs">External docs</link></paragraph></related-link>
+    </related-links>
+  </topic>`;
+  let md;
+  const warnings = captureWarnings(() => { md = xmlToMarkdown(xml, "guide/x"); });
+  assert.match(md, /## Related pages\n\n- fonto-editor-352846dc93f6\n/);
+  assert.match(md, /## External links\n\n- \[External docs\]\(https:\/\/example\.com\/docs\)\n/);
+  assert.deepEqual(warnings.filter(w => w.type === "element_skipped"), []);
 });
 
 test("warning: member without a name is logged as skipped", () => {
