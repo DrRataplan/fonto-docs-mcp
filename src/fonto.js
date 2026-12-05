@@ -562,6 +562,22 @@ function renderOperationPage(root, slug) {
 const BODY_ELEMENTS = "local-name()='body' or local-name()='taskbody' or local-name()='refbody' or local-name()='conbody'";
 const BODY_LOCAL_NAMES = new Set(["body", "taskbody", "refbody", "conbody"]);
 
+// DITA task metadata blocks inside <taskbody>: prereq/context come before the
+// steps, result/postreq after them. Rendered in place with a bold label.
+const TASK_BLOCK_LABELS = {
+  prereq: "Prerequisites",
+  context: "Context",
+  result: "Result",
+  postreq: "Postrequisites",
+};
+const TASK_BLOCK_ELEMENTS = "prereq | context | result | postreq";
+
+function renderTaskBlock(node, lines) {
+  lines.push(`**${TASK_BLOCK_LABELS[node.localName]}**`);
+  lines.push("");
+  renderBodyContent(node, lines);
+}
+
 function renderBodyContent(body, lines) {
   for (const child of nodes("*", body)) {
     const ln = child.localName;
@@ -599,7 +615,8 @@ function renderBodyContent(body, lines) {
     } else if (ln === "ol" || ln === "ul") {
       const marker = ln === "ol" ? "1." : "-";
       for (const li of nodes("li", child)) {
-        const t = renderInline(li);
+        const paras = nodes("p", li);
+        const t = paras.length ? paras.map(p => renderInline(p)).join(" ") : renderInline(li);
         if (t) lines.push(`${marker} ${t}`);
       }
       lines.push("");
@@ -607,6 +624,8 @@ function renderBodyContent(body, lines) {
       const sTitle = str("title", child);
       if (sTitle) { lines.push(`**${sTitle.trim()}**`); lines.push(""); }
       renderBodyContent(child, lines);
+    } else if (TASK_BLOCK_LABELS[ln]) {
+      renderTaskBlock(child, lines);
     } else {
       // Other element types (untitled/image-only figs, dl, raw comments, ...) are skipped.
       warnSkippedElement(child, "body");
@@ -649,14 +668,14 @@ function renderDitaPage(root, slug) {
   // body / taskbody / refbody / conbody — handle all DITA body types
   const body = nodes(`*[${BODY_ELEMENTS}]`, root)[0];
   if (body) {
-    warnUnhandledChildren(body, new Set(["note", "section", "steps", "p", "simpletable", "fig", "codeblock"]), "body");
+    warnUnhandledChildren(body, new Set(["note", "section", "steps", "p", "simpletable", "fig", "codeblock", "prereq", "context", "result", "postreq"]), "body");
 
     // Top-level notes (e.g. a callout directly under <body>, before any section)
     for (const note of nodes("note", body)) renderNote(note, lines);
 
     // Sections with titles
     for (const section of nodes("*[local-name()='section']", body)) {
-      warnUnhandledChildren(section, new Set(["title", "p", "steps", "ol", "simpletable", "fig", "codeblock"]), "section");
+      warnUnhandledChildren(section, new Set(["title", "p", "steps", "ol", "simpletable", "fig", "codeblock", "prereq", "context", "result", "postreq"]), "section");
       const sTitle = str("title", section);
       if (sTitle) { lines.push(`### ${sTitle.trim()}`); lines.push(""); }
       for (const p of nodes("p", section)) { const t = renderInline(p); if (t) { lines.push(t); lines.push(""); } }
@@ -667,6 +686,7 @@ function renderDitaPage(root, slug) {
         if (cmd) lines.push(`1. ${cmd}`);
       }
       for (const table of nodes("simpletable", section)) renderSimpletable(table, lines);
+      for (const el of nodes(TASK_BLOCK_ELEMENTS, section)) renderTaskBlock(el, lines);
     }
 
     // Steps at body level (task pages)
@@ -680,6 +700,9 @@ function renderDitaPage(root, slug) {
       }
       lines.push("");
     }
+
+    // Task metadata blocks (prereq/context/result/postreq), in document order
+    for (const el of nodes(TASK_BLOCK_ELEMENTS, body)) renderTaskBlock(el, lines);
 
     // Top-level paragraphs
     for (const p of nodes("p", body)) { const t = renderInline(p); if (t) { lines.push(t); lines.push(""); } }
