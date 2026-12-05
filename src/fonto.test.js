@@ -687,6 +687,33 @@ test("DITA topic: top-level ul/ol/table/div/object render and log no skip warnin
   assert.deepEqual(warnings.filter(w => w.type === "element_skipped"), []);
 });
 
+test("DITA task: faqlist renders as an FAQ section and logs no skip warning", () => {
+  const xml = `<task id="t1">
+    <title>Set up</title>
+    <taskbody><steps><step><cmd>Install FDT.</cmd></step></steps></taskbody>
+    <faqlist>
+      <title>Frequently asked questions</title>
+      <faqlistbody>
+        <faq>
+          <question>What is the best IDE for configuring Fonto?</question>
+          <answer><p>Any IDE that handles <codeph>JavaScript</codeph> well. See <xref format="html" href="https://code.visualstudio.com/" scope="external">VS Code</xref>.</p></answer>
+        </faq>
+        <faq>
+          <question>Will FDT work in my terminal?</question>
+          <answer><p>Yes.</p><ul><li><p>Make sure it is on your <codeph>PATH</codeph>.</p></li></ul></answer>
+        </faq>
+      </faqlistbody>
+    </faqlist>
+  </task>`;
+  let md;
+  const warnings = captureWarnings(() => { md = xmlToMarkdown(xml, "guide/setup"); });
+  assert.match(md, /## Frequently asked questions/);
+  assert.match(md, /\*\*What is the best IDE for configuring Fonto\?\*\*/);
+  assert.match(md, /Any IDE that handles `JavaScript` well\. See \[VS Code\]\(https:\/\/code\.visualstudio\.com\/\)\./);
+  assert.match(md, /\*\*Will FDT work in my terminal\?\*\*\n\nYes\.\n\n- Make sure it is on your `PATH`\./);
+  assert.deepEqual(warnings.filter(w => w.type === "element_skipped"), []);
+});
+
 test("DITA topic: simpletable rendered as Markdown table with inline codeph", () => {
   const xml = `<topic id="t1">
     <title>Files</title>
