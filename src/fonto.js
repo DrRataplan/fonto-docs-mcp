@@ -212,6 +212,8 @@ function renderDescriptionInto(descNode, lines) {
     } else if (child.localName === "heading") {
       const t = renderInline(child);
       if (t) { lines.push(`**${t}**`); lines.push(""); }
+    } else if (child.localName === "table") {
+      renderCalsTable(child, lines);
     } else if (child.localName !== "codeblock" && child.localName !== "code-block") {
       // codeblocks are rendered under Examples; anything else is dropped
       warnSkippedElement(child, "description");
@@ -309,7 +311,7 @@ function renderApiPage(root, slug) {
   lines.push(`Source: ${BASE}/latest/${slug}`);
   lines.push("");
 
-  warnUnhandledChildren(root, new Set(["name", "source", "restrict", "description", "overloads", "arguments", "return", "members", "example", "codeblock", "inbound-references", "related-links"]), "root");
+  warnUnhandledChildren(root, new Set(["name", "source", "restrict", "description", "deprecated", "overloads", "arguments", "return", "members", "example", "codeblock", "inbound-references", "related-links"]), "root");
   for (const ex of nodes("example", root)) warnUnhandledChildren(ex, new Set(["code-block", "codeblock"]), "example");
 
   const name = str("name", root);
@@ -320,6 +322,18 @@ function renderApiPage(root, slug) {
 
   const rootDesc = nodes("description", root)[0];
   if (rootDesc) renderDescriptionInto(rootDesc, lines);
+
+  // Deprecation notice, rendered as a blockquote like a note
+  const deprecated = nodes("deprecated", root)[0];
+  if (deprecated) {
+    const paras = nodes("paragraph", deprecated);
+    const texts = (paras.length ? paras.map(p => renderInline(p)) : [renderInline(deprecated)]).filter(Boolean);
+    if (texts.length) {
+      lines.push("> **Deprecated**");
+      for (const t of texts) lines.push(`> ${t}`);
+      lines.push("");
+    }
+  }
 
   // Overloaded function/hook: description + parameters from first overload, return type variants listed
   const overloads = nodes("overloads/type", root);
@@ -604,7 +618,23 @@ function renderTaskBlock(node, lines) {
   renderBodyContent(node, lines);
 }
 
-function renderBodyContent(body, lines) {
+function absUrl(href) {
+  if (href.startsWith("//")) return "https:" + href;
+  if (href.startsWith("/")) return BASE + href;
+  return href;
+}
+
+function renderList(list, lines) {
+  const marker = list.localName === "ol" ? "1." : "-";
+  for (const li of nodes("li", list)) {
+    const paras = nodes("p", li);
+    const t = paras.length ? paras.map(p => renderInline(p)).join(" ") : renderInline(li);
+    if (t) lines.push(`${marker} ${t}`);
+  }
+  lines.push("");
+}
+
+function renderBodyContent(body, lines, skipTitledFigs = false) {
   for (const child of nodes("*", body)) {
     const ln = child.localName;
     if (ln === "note") {
@@ -622,13 +652,20 @@ function renderBodyContent(body, lines) {
       if (codeblocks.length) {
         if (figTitle) { lines.push(`**${figTitle.trim()}**`); lines.push(""); }
         for (const cb of codeblocks) { lines.push("```" + codeLanguage(cb)); lines.push(str(".", cb).trim()); lines.push("```"); lines.push(""); }
-      } else if (figTitle) {
+      } else if (figTitle && !skipTitledFigs) {
+        // At the root body, titled figs are nav panels rendered under Topics
         const figDesc = str("desc/p | shortdesc", child);
         const href = str("data/@href", child);
         lines.push(href ? `**[${figTitle.trim()}](${BASE}${href})**` : `**${figTitle.trim()}**`);
         if (figDesc) lines.push(figDesc.trim());
         lines.push("");
+      } else if (!figTitle) {
+        const media = str("object/@data", child) || str("data/@href", child);
+        if (media) { lines.push(`- [Embedded media](${absUrl(media.trim())})`); lines.push(""); }
       }
+    } else if (ln === "object") {
+      const media = str("@data", child).trim();
+      if (media) { lines.push(`- [Embedded media](${absUrl(media)})`); lines.push(""); }
     } else if (ln === "codeblock") {
       lines.push("```" + codeLanguage(child)); lines.push(str(".", child).trim()); lines.push("```"); lines.push("");
     } else if (ln === "steps") {
@@ -639,17 +676,13 @@ function renderBodyContent(body, lines) {
       }
       lines.push("");
     } else if (ln === "ol" || ln === "ul") {
-      const marker = ln === "ol" ? "1." : "-";
-      for (const li of nodes("li", child)) {
-        const paras = nodes("p", li);
-        const t = paras.length ? paras.map(p => renderInline(p)).join(" ") : renderInline(li);
-        if (t) lines.push(`${marker} ${t}`);
-      }
-      lines.push("");
+      renderList(child, lines);
+    } else if (ln === "div") {
+      renderBodyContent(child, lines, skipTitledFigs);
     } else if (ln === "section") {
       const sTitle = str("title", child);
       if (sTitle) { lines.push(`**${sTitle.trim()}**`); lines.push(""); }
-      renderBodyContent(child, lines);
+      renderBodyContent(child, lines, skipTitledFigs);
     } else if (TASK_BLOCK_LABELS[ln]) {
       renderTaskBlock(child, lines);
     } else {
@@ -694,14 +727,14 @@ function renderDitaPage(root, slug) {
   // body / taskbody / refbody / conbody — handle all DITA body types
   const body = nodes(`*[${BODY_ELEMENTS}]`, root)[0];
   if (body) {
-    warnUnhandledChildren(body, new Set(["note", "section", "steps", "p", "simpletable", "fig", "codeblock", "prereq", "context", "result", "postreq"]), "body");
+    warnUnhandledChildren(body, new Set(["note", "section", "steps", "p", "simpletable", "table", "fig", "codeblock", "ol", "ul", "div", "object", "prereq", "context", "result", "postreq"]), "body");
 
     // Top-level notes (e.g. a callout directly under <body>, before any section)
     for (const note of nodes("note", body)) renderNote(note, lines);
 
     // Sections with titles
     for (const section of nodes("*[local-name()='section']", body)) {
-      warnUnhandledChildren(section, new Set(["title", "p", "steps", "ol", "simpletable", "fig", "codeblock", "prereq", "context", "result", "postreq"]), "section");
+      warnUnhandledChildren(section, new Set(["title", "p", "steps", "ol", "ul", "simpletable", "table", "fig", "codeblock", "div", "object", "prereq", "context", "result", "postreq"]), "section");
       const sTitle = str("title", section);
       if (sTitle) { lines.push(`### ${sTitle.trim()}`); lines.push(""); }
       for (const p of nodes("p", section)) { const t = renderInline(p); if (t) { lines.push(t); lines.push(""); } }
@@ -712,6 +745,8 @@ function renderDitaPage(root, slug) {
         if (cmd) lines.push(`1. ${cmd}`);
       }
       for (const table of nodes("simpletable", section)) renderSimpletable(table, lines);
+      for (const table of nodes("table", section)) renderCalsTable(table, lines);
+      for (const list of nodes("ul", section)) renderList(list, lines);
       for (const el of nodes(TASK_BLOCK_ELEMENTS, section)) renderTaskBlock(el, lines);
     }
 
@@ -733,8 +768,20 @@ function renderDitaPage(root, slug) {
     // Top-level paragraphs
     for (const p of nodes("p", body)) { const t = renderInline(p); if (t) { lines.push(t); lines.push(""); } }
 
-    // Top-level simpletables
+    // Top-level simpletables and CALS tables
     for (const table of nodes("simpletable", body)) renderSimpletable(table, lines);
+    for (const table of nodes("table", body)) renderCalsTable(table, lines);
+
+    // Top-level lists
+    for (const list of nodes("ol | ul", body)) renderList(list, lines);
+
+    // div containers (e.g. nav panels): their titled figs render under Topics below
+    for (const div of nodes("div", body)) renderBodyContent(div, lines, true);
+    // Media embeds: untitled figs wrapping <object>, or bare <object> elements
+    for (const media of nodes("fig[not(title)]/object/@data | object/@data", body)) {
+      const href = (media.value || "").trim();
+      if (href) { lines.push(`- [Embedded media](${absUrl(href)})`); lines.push(""); }
+    }
 
     // Nav panels (div > fig with title + shortdesc)
     const figs = nodes(".//fig[title]", body);

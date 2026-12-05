@@ -124,6 +124,18 @@ test("API page: non-codeblock child of an <example> is still logged as skipped",
   assert.equal(skipped[0].context, "example");
 });
 
+test("API page: <deprecated> renders as a blockquote and logs no skip warning", () => {
+  const xml = `<type>
+    <name>precompileXPath</name>
+    <description><paragraph>Compiles an XPath expression.</paragraph></description>
+    <deprecated><paragraph>This API is deprecated. <xref format="dita" href="/latest/upgrade-instructions-53f5b02b6e48">See upgrade instructions</xref>.</paragraph></deprecated>
+  </type>`;
+  let md;
+  const warnings = captureWarnings(() => { md = xmlToMarkdown(xml, "api/precompilexpath"); });
+  assert.match(md, /> \*\*Deprecated\*\*\n> This API is deprecated\. \[See upgrade instructions\]\(https:\/\/documentation\.fontoxml\.com\/latest\/upgrade-instructions-53f5b02b6e48\)\./);
+  assert.deepEqual(warnings.filter(w => w.type === "element_skipped"), []);
+});
+
 test("API page: overloaded function renders description, parameters, and return overloads", () => {
   const xml = `<type>
     <name>useXPath</name>
@@ -650,6 +662,28 @@ test("DITA task: prereq/context/result render with labels, in place, and log no 
   assert.match(md, /> \*\*Note\*\*\n> Masthead files live in `editor-masthead`\./);
   assert.match(md, /### Steps\n\n1\. Do the thing\./);
   assert.match(md, /\*\*Result\*\*\n\nAll done!/);
+  assert.deepEqual(warnings.filter(w => w.type === "element_skipped"), []);
+});
+
+test("DITA topic: top-level ul/ol/table/div/object render and log no skip warnings", () => {
+  const xml = `<topic id="t1">
+    <title>Guide</title>
+    <body>
+      <ul><li><p>First bullet.</p></li><li><p>Second bullet with <codeph>code</codeph>.</p></li></ul>
+      <ol><li><p>Step one.</p></li></ol>
+      <table><tgroup cols="2"><colspec colname="a"/><colspec colname="b"/><thead><row><entry>a</entry><entry>b</entry></row></thead><tbody><row><entry>1</entry><entry>2</entry></row></tbody></tgroup></table>
+      <div><fig><title>Nav panel</title><desc><p>Panel description.</p></desc><data href="/latest/other-abc"/></fig><p>Loose paragraph in a div.</p></div>
+      <fig><object data="//player.vimeo.com/video/937574724"/></fig>
+    </body>
+  </topic>`;
+  let md;
+  const warnings = captureWarnings(() => { md = xmlToMarkdown(xml, "guide/x"); });
+  assert.match(md, /- First bullet\.\n- Second bullet with `code`\./);
+  assert.match(md, /1\. Step one\./);
+  assert.match(md, /\| a \| b \|\n\| --- \| --- \|\n\| 1 \| 2 \|/);
+  assert.match(md, /Loose paragraph in a div\./);
+  assert.match(md, /### Topics\n\n\*\*\[Nav panel\]\(https:\/\/documentation\.fontoxml\.com\/latest\/other-abc\)\*\*\nPanel description\./);
+  assert.match(md, /- \[Embedded media\]\(https:\/\/player\.vimeo\.com\/video\/937574724\)/);
   assert.deepEqual(warnings.filter(w => w.type === "element_skipped"), []);
 });
 
