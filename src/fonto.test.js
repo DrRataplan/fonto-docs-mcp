@@ -1094,6 +1094,29 @@ test("operation page: code-block with a language attribute renders with the fenc
   assert.match(md, /## Examples\n\n```json\n\{"delete-my-node":[\s\S]*\n```/);
 });
 
+test("operation page: <returns> and <alternatives> render and log no skip warnings", () => {
+  const xml = `<operation>
+    <name>open-image-browser-modal</name>
+    <summary><paragraph>Opens the image browser.</paragraph></summary>
+    <returns>
+      <type>
+        <name>selectedImageId</name>
+        <restrict><type reference="/latest/assetid-52a08ccd53e4"><name>AssetId</name></type></restrict>
+        <description><paragraph>The remoteId of the selected image.</paragraph></description>
+      </type>
+    </returns>
+    <alternatives>
+      <operation unresolved="true"><name>_insert-text-in-fds</name></operation>
+      <operation unresolved="true"><name>_insert-text-in-content-view</name></operation>
+    </alternatives>
+  </operation>`;
+  let md;
+  const warnings = captureWarnings(() => { md = xmlToMarkdown(xml, "open-image-browser-modal-7d68b1d4b789"); });
+  assert.match(md, /## Returns\n\n- `selectedImageId` \(`AssetId`\) — The remoteId of the selected image\./);
+  assert.match(md, /## Alternatives\n\n- `_insert-text-in-fds`\n- `_insert-text-in-content-view`/);
+  assert.deepEqual(warnings.filter(w => w.type === "element_skipped"), []);
+});
+
 test("operation page: renders without any warnings", () => {
   const xml = `<operation>
     <name>merge-selected-cells</name>

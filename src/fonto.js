@@ -505,7 +505,7 @@ function renderOperationPage(root, slug) {
   lines.push(`Source: ${BASE}/latest/${slug}`);
   lines.push("");
 
-  warnUnhandledChildren(root, new Set(["name", "source", "summary", "description", "user-facing", "arguments", "return", "steps", "codeblock", "code-block", "inbound-references", "related-links"]), "root");
+  warnUnhandledChildren(root, new Set(["name", "source", "summary", "description", "user-facing", "arguments", "return", "returns", "alternatives", "steps", "codeblock", "code-block", "inbound-references", "related-links"]), "root");
 
   const name = str("name", root);
   if (name) { lines.push(`## ${name}`); lines.push(""); }
@@ -553,6 +553,28 @@ function renderOperationPage(root, slug) {
     lines.push("");
   } else if (rootRetDesc) {
     lines.push(`**Returns:** ${rootRetDesc}`);
+    lines.push("");
+  }
+
+  // <returns> (plural variant): returned operation data, same shape as <arguments> entries
+  const returns = nodes("returns/type", root);
+  if (returns.length) {
+    lines.push("## Returns"); lines.push("");
+    for (const ret of returns) {
+      const retName = str("name", ret);
+      const restrictNode = nodes("restrict", ret)[0];
+      const typeStr = restrictNode ? renderTypeFromRestrict(restrictNode) : "";
+      const desc = str("description/paragraph[1]", ret).trim();
+      if (retName) lines.push(`- \`${retName}\`${typeStr ? ` (\`${typeStr}\`)` : ""}${desc ? ` — ${desc}` : ""}`);
+    }
+    lines.push("");
+  }
+
+  // <alternatives>: other operations that can be used for the same intent
+  const altNames = strs("alternatives/operation/name", root).map(s => s.trim()).filter(Boolean);
+  if (altNames.length) {
+    lines.push("## Alternatives"); lines.push("");
+    for (const a of altNames) lines.push(`- \`${a}\``);
     lines.push("");
   }
 
