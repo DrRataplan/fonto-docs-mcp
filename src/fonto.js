@@ -58,6 +58,15 @@ function warnUnhandledChildren(node, handled, context) {
   }
 }
 
+// Maps a code block's language attribute to a Markdown fence info string.
+// API pages use <code-block language="javascript">; DITA-style codeblocks use
+// xml:lang="x-code-ts" — the x-code- prefix is dropped, and "other"
+// (deliberately unspecified) renders as a plain fence.
+function codeLanguage(node) {
+  const lang = (str("@language", node) || str("@xml:lang", node)).replace(/^x-code-/, "").trim();
+  return lang === "other" ? "" : lang;
+}
+
 // A page rendering to nothing but its `# title` / `Source:` header means the
 // renderer found no content it knows how to render (e.g. <operation> pages,
 // which are neither <type> nor DITA) — warn so it shows up in the logs.
@@ -282,7 +291,8 @@ function renderApiPage(root, slug) {
   lines.push(`Source: ${BASE}/latest/${slug}`);
   lines.push("");
 
-  warnUnhandledChildren(root, new Set(["name", "source", "restrict", "description", "overloads", "arguments", "return", "members", "codeblock", "inbound-references"]), "root");
+  warnUnhandledChildren(root, new Set(["name", "source", "restrict", "description", "overloads", "arguments", "return", "members", "example", "codeblock", "inbound-references"]), "root");
+  for (const ex of nodes("example", root)) warnUnhandledChildren(ex, new Set(["code-block", "codeblock"]), "example");
 
   const name = str("name", root);
   if (name) { lines.push(`## ${name}`); lines.push(""); }
@@ -416,12 +426,13 @@ function renderApiPage(root, slug) {
     lines.push("");
   }
 
-  // Code examples
-  const codeBlocks = strs("//code-block | //codeblock", root);
+  // Code examples — <example><code-block language="…">…</code-block></example>,
+  // rendered as a fenced block tagged with the code's language.
+  const codeBlocks = nodes("//code-block | //codeblock", root);
   if (codeBlocks.length) {
     lines.push("## Examples"); lines.push("");
-    for (const code of codeBlocks) {
-      lines.push("```"); lines.push(code.trim()); lines.push("```"); lines.push("");
+    for (const cb of codeBlocks) {
+      lines.push("```" + codeLanguage(cb)); lines.push(str(".", cb).trim()); lines.push("```"); lines.push("");
     }
   }
 
@@ -516,11 +527,11 @@ function renderOperationPage(root, slug) {
     lines.push("");
   }
 
-  const codeBlocks = strs("//code-block | //codeblock", root);
+  const codeBlocks = nodes("//code-block | //codeblock", root);
   if (codeBlocks.length) {
     lines.push("## Examples"); lines.push("");
-    for (const code of codeBlocks) {
-      lines.push("```"); lines.push(code.trim()); lines.push("```"); lines.push("");
+    for (const cb of codeBlocks) {
+      lines.push("```" + codeLanguage(cb)); lines.push(str(".", cb).trim()); lines.push("```"); lines.push("");
     }
   }
 
@@ -568,7 +579,7 @@ function renderBodyContent(body, lines) {
       const figTitle = str("title", child);
       if (codeblocks.length) {
         if (figTitle) { lines.push(`**${figTitle.trim()}**`); lines.push(""); }
-        for (const cb of codeblocks) { lines.push("```"); lines.push(str(".", cb).trim()); lines.push("```"); lines.push(""); }
+        for (const cb of codeblocks) { lines.push("```" + codeLanguage(cb)); lines.push(str(".", cb).trim()); lines.push("```"); lines.push(""); }
       } else if (figTitle) {
         const figDesc = str("desc/p | shortdesc", child);
         const href = str("data/@href", child);
@@ -577,7 +588,7 @@ function renderBodyContent(body, lines) {
         lines.push("");
       }
     } else if (ln === "codeblock") {
-      lines.push("```"); lines.push(str(".", child).trim()); lines.push("```"); lines.push("");
+      lines.push("```" + codeLanguage(child)); lines.push(str(".", child).trim()); lines.push("```"); lines.push("");
     } else if (ln === "steps") {
       for (const step of nodes("step", child)) {
         const cmd = renderInline(nodes("cmd", step)[0] || step);
@@ -699,11 +710,11 @@ function renderDitaPage(root, slug) {
 
   // Code examples that live directly under the root topic's own body.
   // (Codeblocks inside nested topics were already rendered above, in place.)
-  const codeBlocks = body ? strs(".//codeblock", body) : [];
+  const codeBlocks = body ? nodes(".//codeblock", body) : [];
   if (codeBlocks.length) {
     lines.push("## Examples"); lines.push("");
-    for (const code of codeBlocks) {
-      lines.push("```"); lines.push(code.trim()); lines.push("```"); lines.push("");
+    for (const cb of codeBlocks) {
+      lines.push("```" + codeLanguage(cb)); lines.push(str(".", cb).trim()); lines.push("```"); lines.push("");
     }
   }
 

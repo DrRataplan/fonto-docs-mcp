@@ -87,6 +87,43 @@ test("API page: code examples section", () => {
   assert.match(md, /```\nconst x = create\(\);\n```/);
 });
 
+test("API page: <example> renders as a fenced code block with its language tag and logs no skip warning", () => {
+  const xml = `<type>
+    <name>xpathTest</name>
+    <example><code-block language="xpath">self::p</code-block></example>
+    <example><code-block language="xquery">self::x:p and parent::x:div</code-block></example>
+  </type>`;
+  let md;
+  const warnings = captureWarnings(() => { md = xmlToMarkdown(xml, "api/xpathtest"); });
+  assert.match(md, /## Examples/);
+  assert.match(md, /```xpath\nself::p\n```/);
+  assert.match(md, /```xquery\nself::x:p and parent::x:div\n```/);
+  assert.deepEqual(warnings.filter(w => w.type === "element_skipped"), []);
+});
+
+test("code fence language: xml:lang x-code- prefix is stripped, 'other' renders as a plain fence", () => {
+  const xml = `<type>
+    <name>MyApi</name>
+    <example><codeblock xml:lang="x-code-ts">const x: number = 1;</codeblock></example>
+    <example><codeblock xml:lang="x-code-other">unspecified snippet</codeblock></example>
+  </type>`;
+  const md = xmlToMarkdown(xml, "api/my-api");
+  assert.match(md, /```ts\nconst x: number = 1;\n```/);
+  assert.match(md, /```\nunspecified snippet\n```/);
+});
+
+test("API page: non-codeblock child of an <example> is still logged as skipped", () => {
+  const xml = `<type>
+    <name>MyApi</name>
+    <example><code-block language="javascript">doThing();</code-block><p>Prose inside an example.</p></example>
+  </type>`;
+  const warnings = captureWarnings(() => xmlToMarkdown(xml, "api/my-api"));
+  const skipped = warnings.filter(w => w.type === "element_skipped");
+  assert.equal(skipped.length, 1);
+  assert.equal(skipped[0].element, "p");
+  assert.equal(skipped[0].context, "example");
+});
+
 test("API page: overloaded function renders description, parameters, and return overloads", () => {
   const xml = `<type>
     <name>useXPath</name>
@@ -574,6 +611,21 @@ test("DITA topic: code examples section", () => {
   assert.match(md, /```\nimport fontoXml from 'fonto';\n```/);
 });
 
+test("DITA topic: codeblock with xml:lang renders with the fence language tag", () => {
+  const xml = `<concept id="c1">
+    <title>Example</title>
+    <conbody>
+      <codeblock xml:lang="x-code-json">{"key": "value"}</codeblock>
+      <codeblock xml:lang="x-code-shell">npm install fontoxml</codeblock>
+      <fig><title>Config</title><codeblock xml:lang="x-code-tsx">&lt;Widget /&gt;</codeblock></fig>
+    </conbody>
+  </concept>`;
+  const md = xmlToMarkdown(xml, "guide/example");
+  assert.match(md, /```json\n\{"key": "value"\}\n```/);
+  assert.match(md, /```shell\nnpm install fontoxml\n```/);
+  assert.match(md, /```tsx\n<Widget \/>\n```/);
+});
+
 test("DITA topic: simpletable rendered as Markdown table with inline codeph", () => {
   const xml = `<topic id="t1">
     <title>Files</title>
@@ -908,6 +960,17 @@ test("operation page: renders name, source, summary, description, user-facing, p
   assert.match(md, /## Examples\n\n```\n{\"delete-my-node\":[\s\S]*operation\/delete-node[\s\S]*\n```/);
   assert.match(md, /## Related pages/);
   assert.match(md, /- operations-5a5f9ba5c6d8/);
+});
+
+test("operation page: code-block with a language attribute renders with the fence language tag", () => {
+  const xml = `<operation>
+    <name>delete-node</name>
+    <description>
+      <code-block language="json">{"delete-my-node": { "steps": { "type": "operation/delete-node" } }}</code-block>
+    </description>
+  </operation>`;
+  const md = xmlToMarkdown(xml, "delete-node-d653715c7235");
+  assert.match(md, /## Examples\n\n```json\n\{"delete-my-node":[\s\S]*\n```/);
 });
 
 test("operation page: renders without any warnings", () => {
