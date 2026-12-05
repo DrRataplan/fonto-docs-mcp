@@ -719,7 +719,7 @@ function renderDitaPage(root, slug) {
   // Root-level elements this renderer does not handle — e.g. everything on an
   // <operation> page (name, summary, arguments, steps) — would be silently
   // dropped, so warn for each that carries content.
-  warnUnhandledChildren(root, new Set(["title", "shortdesc", "prolog", "inbound-references", "related-links", "topic", ...BODY_LOCAL_NAMES]), "root");
+  warnUnhandledChildren(root, new Set(["title", "shortdesc", "prolog", "inbound-references", "related-links", "faqlist", "topic", ...BODY_LOCAL_NAMES]), "root");
 
   const shortdesc = str("shortdesc", root);
   if (shortdesc) { lines.push(`> ${shortdesc.trim()}`); lines.push(""); }
@@ -797,6 +797,20 @@ function renderDitaPage(root, slug) {
           lines.push("");
         }
       }
+    }
+  }
+
+  // FAQ list at the root: <faqlist><title/><faqlistbody><faq><question/><answer/>…
+  for (const faqlist of nodes("faqlist", root)) {
+    const fTitle = str("title", faqlist).trim();
+    lines.push(`## ${fTitle || "Frequently asked questions"}`);
+    lines.push("");
+    for (const faq of nodes("faqlistbody/faq", faqlist)) {
+      const q = nodes("question", faq)[0];
+      const qt = q ? renderInline(q) : "";
+      if (qt) { lines.push(`**${qt}**`); lines.push(""); }
+      const a = nodes("answer", faq)[0];
+      if (a) renderBodyContent(a, lines);
     }
   }
 
