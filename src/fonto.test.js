@@ -112,16 +112,54 @@ test("code fence language: xml:lang x-code- prefix is stripped, 'other' renders 
   assert.match(md, /```\nunspecified snippet\n```/);
 });
 
-test("API page: non-codeblock child of an <example> is still logged as skipped", () => {
+test("API page: prose inside an <example> renders alongside the code fence", () => {
   const xml = `<type>
     <name>MyApi</name>
-    <example><code-block language="javascript">doThing();</code-block><p>Prose inside an example.</p></example>
+    <example>
+      <code-block language="javascript">doThing();</code-block>
+      <heading level="1">Applies to:</heading>
+      <list><list-item><paragraph>All families</paragraph></list-item></list>
+      <paragraph>Prose inside an example.</paragraph>
+    </example>
   </type>`;
-  const warnings = captureWarnings(() => xmlToMarkdown(xml, "api/my-api"));
-  const skipped = warnings.filter(w => w.type === "element_skipped");
-  assert.equal(skipped.length, 1);
-  assert.equal(skipped[0].element, "p");
-  assert.equal(skipped[0].context, "example");
+  let md;
+  const warnings = captureWarnings(() => { md = xmlToMarkdown(xml, "api/my-api"); });
+  assert.match(md, /## Examples\n\n\*\*Applies to:\*\*\n\n- All families\n\nProse inside an example\.\n\n```javascript\ndoThing\(\);\n```/);
+  assert.deepEqual(warnings.filter(w => w.type === "element_skipped"), []);
+});
+
+test("API page: <summary> renders as a blockquote and <type-parameters> as a section, without skip warnings", () => {
+  const xml = `<type>
+    <name>BrowseResponseItem</name>
+    <summary><paragraph>The browse item returned in a standard browse response.</paragraph></summary>
+    <type-parameters>
+      <type>
+        <name>Mutability</name>
+        <restrict><type reference="/latest/fontonodemutability-e20c7cc15d2"><name>FontoNodeMutability</name></type></restrict>
+      </type>
+    </type-parameters>
+  </type>`;
+  let md;
+  const warnings = captureWarnings(() => { md = xmlToMarkdown(xml, "api/browse-response-item"); });
+  assert.match(md, /> The browse item returned in a standard browse response\./);
+  assert.match(md, /## Type parameters\n\n### `Mutability`\n\*Required\*\n\n\*\*Type:\*\* `FontoNodeMutability`/);
+  assert.deepEqual(warnings.filter(w => w.type === "element_skipped"), []);
+});
+
+test("API page: argument whose name lives on the referenced type inside <restrict> still renders", () => {
+  const xml = `<type>
+    <name>useOperation</name>
+    <arguments>
+      <type id="id-1">
+        <restrict optional="true"><type reference="/latest/useoperationoptions-f8f052b24267"><name>UseOperationOptions</name></type></restrict>
+        <description><paragraph>The operationData to pass to the operation.</paragraph></description>
+      </type>
+    </arguments>
+  </type>`;
+  let md;
+  const warnings = captureWarnings(() => { md = xmlToMarkdown(xml, "api/useoperation"); });
+  assert.match(md, /### `UseOperationOptions`\n\*Optional\*\n\n\*\*Type:\*\* `UseOperationOptions`\n\nThe operationData to pass to the operation\./);
+  assert.deepEqual(warnings.filter(w => w.type === "element_skipped"), []);
 });
 
 test("API page: <deprecated> renders as a blockquote and logs no skip warning", () => {

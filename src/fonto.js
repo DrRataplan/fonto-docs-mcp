@@ -197,7 +197,7 @@ function renderSimpletable(table, lines) {
   lines.push("");
 }
 
-function renderDescriptionInto(descNode, lines) {
+function renderDescriptionInto(descNode, lines, context = "description") {
   for (const child of nodes("*", descNode)) {
     if (child.localName === "paragraph") {
       lines.push(renderInline(child));
@@ -216,7 +216,7 @@ function renderDescriptionInto(descNode, lines) {
       renderCalsTable(child, lines);
     } else if (child.localName !== "codeblock" && child.localName !== "code-block") {
       // codeblocks are rendered under Examples; anything else is dropped
-      warnSkippedElement(child, "description");
+      warnSkippedElement(child, context);
     }
   }
 }
@@ -289,7 +289,8 @@ function renderArgumentList(args, lines, heading) {
   lines.push(heading);
   lines.push("");
   for (const arg of args) {
-    const argName = str("name", arg);
+    // Some argument <type>s carry no direct <name>; it lives on the referenced type inside <restrict>
+    const argName = str("name", arg) || str("restrict//name[1]", arg);
     if (!argName) { warnSkippedElement(arg, "arguments"); continue; }
     const isOptional = str("restrict/@optional", arg) === "true";
     lines.push(`### \`${argName}\``);
@@ -311,8 +312,7 @@ function renderApiPage(root, slug) {
   lines.push(`Source: ${BASE}/latest/${slug}`);
   lines.push("");
 
-  warnUnhandledChildren(root, new Set(["name", "source", "restrict", "description", "deprecated", "overloads", "arguments", "return", "members", "example", "codeblock", "inbound-references", "related-links"]), "root");
-  for (const ex of nodes("example", root)) warnUnhandledChildren(ex, new Set(["code-block", "codeblock"]), "example");
+  warnUnhandledChildren(root, new Set(["name", "source", "restrict", "description", "deprecated", "summary", "overloads", "type-parameters", "arguments", "return", "members", "example", "codeblock", "inbound-references", "related-links"]), "root");
 
   const name = str("name", root);
   if (name) { lines.push(`## ${name}`); lines.push(""); }
@@ -335,6 +335,15 @@ function renderApiPage(root, slug) {
     }
   }
 
+  // One-line summary, rendered as a blockquote (like a DITA shortdesc)
+  const summary = nodes("summary", root)[0];
+  if (summary) {
+    const paras = nodes("paragraph", summary);
+    const texts = (paras.length ? paras.map(p => renderInline(p)) : [renderInline(summary)]).filter(Boolean);
+    for (const t of texts) lines.push(`> ${t}`);
+    if (texts.length) lines.push("");
+  }
+
   // Overloaded function/hook: description + parameters from first overload, return type variants listed
   const overloads = nodes("overloads/type", root);
   if (overloads.length) {
@@ -348,7 +357,7 @@ function renderApiPage(root, slug) {
       lines.push("## Parameters");
       lines.push("");
       for (const arg of firstArgs) {
-        const argName = str("name", arg);
+        const argName = str("name", arg) || str("restrict//name[1]", arg);
         if (!argName) { warnSkippedElement(arg, "arguments"); continue; }
         const isOptional = str("restrict/@optional", arg) === "true";
         lines.push(`### \`${argName}\``);
@@ -384,6 +393,9 @@ function renderApiPage(root, slug) {
       lines.push("");
     }
   }
+
+  // Generic type parameters (<type-parameters><type>… same entry shape as <arguments>)
+  renderArgumentList(nodes("type-parameters/type", root), lines, "## Type parameters");
 
   // Component props (root-level <arguments>); XPath functions call these parameters
   const isXPathFunction = /custom-xpath-functions/.test(source);
@@ -458,12 +470,19 @@ function renderApiPage(root, slug) {
     lines.push("");
   }
 
-  // Code examples — <example><code-block language="…">…</code-block></example>,
-  // rendered as a fenced block tagged with the code's language.
-  const codeBlocks = nodes("//code-block | //codeblock", root);
-  if (codeBlocks.length) {
+  // Code examples — <example> may wrap a <code-block language="…"> plus prose
+  // (headings, paragraphs, lists); the fence gets the code's language tag.
+  const examples = nodes("//example", root);
+  const looseBlocks = nodes("//code-block[not(ancestor::example)] | //codeblock[not(ancestor::example)]", root);
+  if (examples.length || looseBlocks.length) {
     lines.push("## Examples"); lines.push("");
-    for (const cb of codeBlocks) {
+    for (const ex of examples) {
+      renderDescriptionInto(ex, lines, "example"); // prose children; codeblocks are skipped there
+      for (const cb of nodes("code-block | codeblock", ex)) {
+        lines.push("```" + codeLanguage(cb)); lines.push(str(".", cb).trim()); lines.push("```"); lines.push("");
+      }
+    }
+    for (const cb of looseBlocks) {
       lines.push("```" + codeLanguage(cb)); lines.push(str(".", cb).trim()); lines.push("```"); lines.push("");
     }
   }
