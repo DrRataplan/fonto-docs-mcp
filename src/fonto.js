@@ -255,6 +255,24 @@ function renderTypeFromRestrict(restrictNode) {
   return renderTypeChild(inner);
 }
 
+// <related-links> at the document root — a curated list of follow-up links.
+// Internal /latest/ references become fetchable slugs (get_fonto_page can
+// retrieve them); external URLs render as plain Markdown links.
+function collectRelatedLinks(root) {
+  const internal = new Set();
+  const external = [];
+  for (const link of nodes("related-links//link", root)) {
+    const href = str("@reference", link).trim();
+    if (!href) continue;
+    if (/^https?:\/\//.test(href) || href.startsWith("mailto:")) {
+      external.push(`- [${str(".", link).trim() || href}](${href})`);
+    } else if (href.startsWith("/latest/")) {
+      internal.add(href.split("#")[0]);
+    }
+  }
+  return { internal: [...internal], external };
+}
+
 // A return type marked <restrict optional="true"> may be absent (XPath functions: zero-or-one, `T?`).
 function renderReturnType(restrictNode) {
   const typeStr = renderTypeFromRestrict(restrictNode);
@@ -291,7 +309,7 @@ function renderApiPage(root, slug) {
   lines.push(`Source: ${BASE}/latest/${slug}`);
   lines.push("");
 
-  warnUnhandledChildren(root, new Set(["name", "source", "restrict", "description", "overloads", "arguments", "return", "members", "example", "codeblock", "inbound-references"]), "root");
+  warnUnhandledChildren(root, new Set(["name", "source", "restrict", "description", "overloads", "arguments", "return", "members", "example", "codeblock", "inbound-references", "related-links"]), "root");
   for (const ex of nodes("example", root)) warnUnhandledChildren(ex, new Set(["code-block", "codeblock"]), "example");
 
   const name = str("name", root);
@@ -447,6 +465,14 @@ function renderApiPage(root, slug) {
     lines.push(`- ${base.replace(/^\/latest\//, "")}`);
   }
   if (seen.size) lines.push("");
+
+  // External links from <related-links> (internal ones are already listed above)
+  const relatedExternal = collectRelatedLinks(root).external;
+  if (relatedExternal.length) {
+    lines.push("## External links"); lines.push("");
+    for (const l of relatedExternal) lines.push(l);
+    lines.push("");
+  }
 
   return lines.join("\n");
 }
@@ -660,7 +686,7 @@ function renderDitaPage(root, slug) {
   // Root-level elements this renderer does not handle — e.g. everything on an
   // <operation> page (name, summary, arguments, steps) — would be silently
   // dropped, so warn for each that carries content.
-  warnUnhandledChildren(root, new Set(["title", "shortdesc", "prolog", "inbound-references", "topic", ...BODY_LOCAL_NAMES]), "root");
+  warnUnhandledChildren(root, new Set(["title", "shortdesc", "prolog", "inbound-references", "related-links", "topic", ...BODY_LOCAL_NAMES]), "root");
 
   const shortdesc = str("shortdesc", root);
   if (shortdesc) { lines.push(`> ${shortdesc.trim()}`); lines.push(""); }
@@ -739,6 +765,19 @@ function renderDitaPage(root, slug) {
     for (const cb of codeBlocks) {
       lines.push("```" + codeLanguage(cb)); lines.push(str(".", cb).trim()); lines.push("```"); lines.push("");
     }
+  }
+
+  // <related-links> at the root: internal pages as fetchable slugs, external as links
+  const { internal, external } = collectRelatedLinks(root);
+  if (internal.length) {
+    lines.push("## Related pages"); lines.push("");
+    for (const base of internal) lines.push(`- ${base.replace(/^\/latest\//, "")}`);
+    lines.push("");
+  }
+  if (external.length) {
+    lines.push("## External links"); lines.push("");
+    for (const l of external) lines.push(l);
+    lines.push("");
   }
 
   return lines.join("\n");
