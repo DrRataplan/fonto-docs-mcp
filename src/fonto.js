@@ -221,6 +221,72 @@ function renderDescriptionInto(descNode, lines, context = "description") {
   }
 }
 
+// Renders a <type> with <members> as an inline object type signature: { a: string; b: number }
+function renderInlineObjectType(typeNode) {
+  const props = nodes("members/type", typeNode).map(sm => {
+    const smRestrict = nodes("restrict", sm)[0];
+    const base = str("restrict/type/@base", sm) || str("restrict/@type", sm);
+    let smType;
+    if (base === "type-literal" && nodes("members/type", sm).length) smType = renderInlineObjectType(sm);
+    else smType = smRestrict ? renderTypeFromRestrict(smRestrict) : "unknown";
+    const smName = str("name", sm) || str("(restrict//name)[1]", sm);
+    return smName && smName !== smType ? `${smName}: ${smType}` : smType;
+  });
+  return `{ ${props.join("; ")} }`;
+}
+
+// Renders one member <type> (instance or static): name heading, kind/type, parameters, return, description
+function renderMember(member, lines) {
+  const mName = str("name", member);
+  if (!mName) { warnSkippedElement(member, "members"); return; }
+
+  lines.push(`### \`${mName}\``);
+
+  // Type/kind from restrict
+  const base = str("restrict/type/@base", member);
+  const subMembers = nodes("members/type", member);
+  if (base === "type-literal" && subMembers.length) {
+    // Render inline object type signature instead of bare "type-literal"
+    lines.push(`**Type:** \`${renderInlineObjectType(member)}\``);
+    lines.push("");
+  } else if (base) {
+    lines.push(`*${base}*`);
+  }
+
+  // Referenced type name (e.g. extends Notifier)
+  const refType = str("restrict/type/name", member);
+  if (refType && refType !== mName) lines.push(`*${refType}*`);
+
+  // Parameters
+  const args = nodes("arguments/type", member);
+  if (args.length) {
+    lines.push("");
+    lines.push("**Parameters:**");
+    for (const arg of args) {
+      const argRestrictNode = nodes("restrict", arg)[0];
+      const typeStr = argRestrictNode ? renderTypeFromRestrict(argRestrictNode) : "";
+      const argName = str("name", arg) || str("(restrict//name)[1]", arg) || typeStr;
+      lines.push(`- \`${argName}\`${typeStr ? `: \`${typeStr}\`` : ""}`);
+    }
+  }
+
+  // Return type
+  const retRestrictNode = nodes("return/type/restrict", member)[0];
+  const retTypeStr = retRestrictNode ? renderReturnType(retRestrictNode) : "";
+  const retDesc = str("return/type/description/paragraph[1]", member);
+  if (retTypeStr || retDesc) {
+    lines.push("");
+    if (retTypeStr) lines.push(`**Returns:** \`${retTypeStr}\`${retDesc ? ` — ${retDesc.trim()}` : ""}`);
+    else if (retDesc) lines.push(`**Returns:** ${retDesc.trim()}`);
+  }
+
+  // Description
+  const memberDesc = nodes("description", member)[0];
+  if (memberDesc) { lines.push(""); renderDescriptionInto(memberDesc, lines); }
+
+  lines.push("");
+}
+
 // ---------------------------------------------------------------------------
 // API page renderer  (root element: <type>)
 // ---------------------------------------------------------------------------
@@ -233,14 +299,16 @@ function renderTypeNode(typeNode) {
 }
 
 // Renders a single type descriptor node (either a <type> or a <restrict type="..."> element).
+// Style: standard TypeScript-ish syntax (Array<T>, A | B, A & B, [A, B], keyof T, …),
+// since types are always emitted inside Markdown backticks.
 function renderTypeChild(node) {
   if (node.localName === "type") return renderTypeNode(node);
   const rt = str("@type", node);
-  if (rt === "union") {
-    return nodes("type | restrict", node).map(c => renderTypeChild(c)).filter(Boolean).join(" | ");
-  }
+  const kids = () => nodes("type | restrict", node).map(c => renderTypeChild(c)).filter(Boolean);
+  if (rt === "union") return kids().join(" | ");
+  if (rt === "intersection") return kids().join(" & ");
   if (rt === "generic") {
-    const parts = nodes("type | restrict", node).map(c => renderTypeChild(c)).filter(Boolean);
+    const parts = kids();
     return parts.length >= 2 ? `${parts[0]}<${parts.slice(1).join(", ")}>` : parts.join("");
   }
   if (rt === "function") {
@@ -248,7 +316,35 @@ function renderTypeChild(node) {
     const retTypeStr = retChildren.length ? renderTypeChild(retChildren[0]) : "void";
     return `() => ${retTypeStr}`;
   }
-  return "";
+  if (rt === "keyof" || rt === "typeof") { const k = kids(); return k.length ? `${rt} ${k[0]}` : ""; }
+  if (rt === "tuple") return `[${kids().join(", ")}]`;
+  if (rt === "rest") { const k = kids(); return k.length ? `...${k[0]}` : ""; }
+  if (rt === "infer") { const k = kids(); return k.length ? `infer ${k[0]}` : ""; }
+  if (rt === "parenthesized" || rt === "nested") return kids().join(" ");
+  if (rt === "conditional") {
+    const k = kids();
+    return k.length >= 4 ? `${k[0]} extends ${k[1]} ? ${k[2]} : ${k[3]}` : k.join(" ");
+  }
+  if (rt === "extends") {
+    const k = kids();
+    return k.length >= 2 ? `${k[0]} extends ${k.slice(1).join(" ")}` : k.join(" ");
+  }
+  if (rt === "type-predicate") { const k = kids(); return k.length >= 2 ? `${k[0]} is ${k[1]}` : k.join(" "); }
+  if (rt === "type-predicate-asserts") { const k = kids(); return k.length >= 2 ? `asserts ${k[0]} is ${k[1]}` : k.join(" "); }
+  if (rt === "named") {
+    // named wraps a (name, type) pair — e.g. an object property: bindTo: string
+    const nm = str("type/name[1]", node);
+    const k = kids();
+    return nm && k.length >= 2 ? `${nm}: ${k.slice(1).join(" ")}` : k.join(" ");
+  }
+  if (rt === "type-parameter") return str("type/name[1]", node) || kids().join(" ");
+  if (rt === "template-literal") {
+    const parts = nodes("type | restrict", node).map(c => str(".", c).replace(/^"|"$/g, "")).join("");
+    return parts ? `\`${parts}\`` : "";
+  }
+  if (rt === "mapped-type") { const k = kids(); return k.length ? `{ ${k.join(" ")} }` : ""; }
+  // class, constructor, enum, implements, and anything else: the named child, else all children
+  return str(".//name[1]", node) || kids().join(" ");
 }
 
 function renderTypeFromRestrict(restrictNode) {
@@ -290,8 +386,18 @@ function renderArgumentList(args, lines, heading) {
   lines.push("");
   for (const arg of args) {
     // Some argument <type>s carry no direct <name>; it lives on the referenced type inside <restrict>
-    const argName = str("name", arg) || str("restrict//name[1]", arg);
-    if (!argName) { warnSkippedElement(arg, "arguments"); continue; }
+    const argName = str("name", arg) || str("(restrict//name)[1]", arg);
+    if (!argName) {
+      // Nameless argument carrying an inline object shape (e.g. component props): render without a heading
+      if (nodes("members/type", arg).length) {
+        lines.push(`**Type:** \`${renderInlineObjectType(arg)}\``);
+        lines.push("");
+        const argDesc = nodes("description", arg)[0];
+        if (argDesc) renderDescriptionInto(argDesc, lines);
+        continue;
+      }
+      warnSkippedElement(arg, "arguments"); continue;
+    }
     const isOptional = str("restrict/@optional", arg) === "true";
     lines.push(`### \`${argName}\``);
     lines.push(isOptional ? "*Optional*" : "*Required*");
@@ -312,7 +418,7 @@ function renderApiPage(root, slug) {
   lines.push(`Source: ${BASE}/latest/${slug}`);
   lines.push("");
 
-  warnUnhandledChildren(root, new Set(["name", "source", "restrict", "description", "deprecated", "summary", "overloads", "type-parameters", "arguments", "return", "members", "example", "codeblock", "inbound-references", "related-links"]), "root");
+  warnUnhandledChildren(root, new Set(["name", "source", "restrict", "description", "deprecated", "summary", "overloads", "type-parameters", "arguments", "return", "members", "static-members", "example", "codeblock", "inbound-references", "related-links"]), "root");
 
   const name = str("name", root);
   if (name) { lines.push(`## ${name}`); lines.push(""); }
@@ -357,7 +463,7 @@ function renderApiPage(root, slug) {
       lines.push("## Parameters");
       lines.push("");
       for (const arg of firstArgs) {
-        const argName = str("name", arg) || str("restrict//name[1]", arg);
+        const argName = str("name", arg) || str("(restrict//name)[1]", arg);
         if (!argName) { warnSkippedElement(arg, "arguments"); continue; }
         const isOptional = str("restrict/@optional", arg) === "true";
         lines.push(`### \`${argName}\``);
@@ -413,61 +519,13 @@ function renderApiPage(root, slug) {
     lines.push("");
   }
 
-  for (const member of nodes("members/type", root)) {
-    const mName = str("name", member);
-    if (!mName) { warnSkippedElement(member, "members"); continue; }
+  for (const member of nodes("members/type", root)) renderMember(member, lines);
 
-    lines.push(`### \`${mName}\``);
-
-    // Type/kind from restrict
-    const base = str("restrict/type/@base", member);
-    const subMembers = nodes("members/type", member);
-    if (base === "type-literal" && subMembers.length) {
-      // Render inline object type signature instead of bare "type-literal"
-      const props = subMembers.map(sm => {
-        const smName = str("name", sm);
-        const smRestrict = nodes("restrict", sm)[0];
-        const smType = smRestrict ? renderTypeFromRestrict(smRestrict) : "unknown";
-        return `${smName}: ${smType}`;
-      });
-      lines.push(`**Type:** \`{ ${props.join("; ")} }\``);
-      lines.push("");
-    } else if (base) {
-      lines.push(`*${base}*`);
-    }
-
-    // Referenced type name (e.g. extends Notifier)
-    const refType = str("restrict/type/name", member);
-    if (refType && refType !== mName) lines.push(`*${refType}*`);
-
-    // Parameters
-    const args = nodes("arguments/type", member);
-    if (args.length) {
-      lines.push("");
-      lines.push("**Parameters:**");
-      for (const arg of args) {
-        const argName = str("name", arg);
-        const argRestrictNode = nodes("restrict", arg)[0];
-        const typeStr = argRestrictNode ? renderTypeFromRestrict(argRestrictNode) : "";
-        lines.push(`- \`${argName}\`${typeStr ? `: \`${typeStr}\`` : ""}`);
-      }
-    }
-
-    // Return type
-    const retRestrictNode = nodes("return/type/restrict", member)[0];
-    const retTypeStr = retRestrictNode ? renderReturnType(retRestrictNode) : "";
-    const retDesc = str("return/type/description/paragraph[1]", member);
-    if (retTypeStr || retDesc) {
-      lines.push("");
-      if (retTypeStr) lines.push(`**Returns:** \`${retTypeStr}\`${retDesc ? ` — ${retDesc.trim()}` : ""}`);
-      else if (retDesc) lines.push(`**Returns:** ${retDesc.trim()}`);
-    }
-
-    // Description
-    const memberDesc = nodes("description", member)[0];
-    if (memberDesc) { lines.push(""); renderDescriptionInto(memberDesc, lines); }
-
-    lines.push("");
+  // Static members (e.g. Children.toArray) render like instance members, under their own heading
+  const staticMembers = nodes("static-members/type", root);
+  if (staticMembers.length) {
+    lines.push("## Static members"); lines.push("");
+    for (const member of staticMembers) renderMember(member, lines);
   }
 
   // Code examples — <example> may wrap a <code-block language="…"> plus prose
@@ -524,7 +582,7 @@ function renderOperationPage(root, slug) {
   lines.push(`Source: ${BASE}/latest/${slug}`);
   lines.push("");
 
-  warnUnhandledChildren(root, new Set(["name", "source", "summary", "description", "user-facing", "arguments", "return", "returns", "alternatives", "steps", "codeblock", "code-block", "inbound-references", "related-links"]), "root");
+  warnUnhandledChildren(root, new Set(["name", "source", "summary", "description", "user-facing", "arguments", "return", "returns", "alternatives", "steps", "state-steps", "codeblock", "code-block", "inbound-references", "related-links"]), "root");
 
   const name = str("name", root);
   if (name) { lines.push(`## ${name}`); lines.push(""); }
@@ -605,6 +663,18 @@ function renderOperationPage(root, slug) {
     lines.push("## Steps");
     lines.push("");
     for (const step of steps) {
+      const t = str(".", step).trim();
+      if (t) lines.push(`- \`${t}\``);
+    }
+    lines.push("");
+  }
+
+  // <state-steps>: the transforms/steps that compute the operation's state
+  const stateSteps = nodes("state-steps/step", root);
+  if (stateSteps.length) {
+    lines.push("## State steps");
+    lines.push("");
+    for (const step of stateSteps) {
       const t = str(".", step).trim();
       if (t) lines.push(`- \`${t}\``);
     }

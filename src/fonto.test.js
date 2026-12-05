@@ -146,6 +146,73 @@ test("API page: <summary> renders as a blockquote and <type-parameters> as a sec
   assert.deepEqual(warnings.filter(w => w.type === "element_skipped"), []);
 });
 
+test("API page: <static-members> render under their own heading", () => {
+  const xml = `<type>
+    <name>Children</name>
+    <members><type><name>map</name><restrict><type base="function"/></restrict></type></members>
+    <static-members>
+      <type sdk="true"><name>toArray</name><restrict><type base="function"/></restrict><description><paragraph>Convert children to a plain array.</paragraph></description></type>
+    </static-members>
+  </type>`;
+  let md;
+  const warnings = captureWarnings(() => { md = xmlToMarkdown(xml, "api/children"); });
+  assert.match(md, /### `map`/);
+  assert.match(md, /## Static members\n\n### `toArray`\n\*function\*\n\nConvert children to a plain array\./);
+  assert.deepEqual(warnings.filter(w => w.type === "element_skipped"), []);
+});
+
+test("API page: nameless argument with inline object members renders as an object type", () => {
+  const xml = `<type>
+    <name>ForeignComponents</name>
+    <arguments>
+      <type>
+        <restrict><type base="intersection"/></restrict>
+        <members>
+          <type><name>children</name><restrict optional="true"><type reference="/latest/reactnode-1"><name>ReactNode</name></type></restrict></type>
+          <type><name>onRef</name><restrict><type reference="/latest/fdsonrefcallback-2"><name>FdsOnRefCallback</name></type></restrict></type>
+        </members>
+        <description><paragraph>Props applied to the wrapping div.</paragraph></description>
+      </type>
+    </arguments>
+  </type>`;
+  let md;
+  const warnings = captureWarnings(() => { md = xmlToMarkdown(xml, "api/foreigncomponents"); });
+  assert.match(md, /## Component props\n\n\*\*Type:\*\* `\{ children: ReactNode; onRef: FdsOnRefCallback \}`\n\nProps applied to the wrapping div\./);
+  assert.deepEqual(warnings.filter(w => w.type === "element_skipped"), []);
+});
+
+test("type rendering: intersection, keyof, tuple, rest, and conditional restricts use TS-style syntax", () => {
+  const xml = `<type>
+    <name>Demo</name>
+    <arguments>
+      <type><name>opts</name><restrict><restrict type="intersection"><type reference="/latest/a-1"><name>A</name></type><type reference="/latest/b-2"><name>B</name></type></restrict></restrict></type>
+      <type><name>key</name><restrict><restrict type="keyof"><type reference="/latest/c-3"><name>C</name></type></restrict></restrict></type>
+      <type><name>pair</name><restrict><restrict type="tuple"><type base="string"/><type base="number"/></restrict></restrict></type>
+      <type><name>rest</name><restrict><restrict type="rest"><type base="string"/></restrict></restrict></type>
+    </arguments>
+  </type>`;
+  const md = xmlToMarkdown(xml, "api/demo");
+  assert.match(md, /### `opts`\n\*Required\*\n\n\*\*Type:\*\* `A & B`/);
+  assert.match(md, /### `key`[\s\S]*?`keyof C`/);
+  assert.match(md, /### `pair`[\s\S]*?`\[string, number\]`/);
+  assert.match(md, /### `rest`[\s\S]*?`\.\.\.string`/);
+});
+
+test("operation page: <state-steps> render as a State steps section without a skip warning", () => {
+  const xml = `<operation>
+    <name>toggle</name>
+    <steps><step unresolved="true">main-step</step></steps>
+    <state-steps>
+      <step reference="docs/x.xml">setBordersByCellNodeIdToSelectedCells</step>
+      <step unresolved="true">cals-toggle-borders-for-selected-cells</step>
+    </state-steps>
+  </operation>`;
+  let md;
+  const warnings = captureWarnings(() => { md = xmlToMarkdown(xml, "op/toggle"); });
+  assert.match(md, /## State steps\n\n- `setBordersByCellNodeIdToSelectedCells`\n- `cals-toggle-borders-for-selected-cells`/);
+  assert.deepEqual(warnings.filter(w => w.type === "element_skipped"), []);
+});
+
 test("API page: argument whose name lives on the referenced type inside <restrict> still renders", () => {
   const xml = `<type>
     <name>useOperation</name>
