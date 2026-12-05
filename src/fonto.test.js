@@ -626,6 +626,33 @@ test("DITA topic: codeblock with xml:lang renders with the fence language tag", 
   assert.match(md, /```tsx\n<Widget \/>\n```/);
 });
 
+test("DITA task: prereq/context/result render with labels, in place, and log no skip warnings", () => {
+  const xml = `<task id="t1">
+    <title>Configure the masthead</title>
+    <taskbody>
+      <prereq>
+        <p>You need the following things before starting:</p>
+        <ul><li><p>A valid license. <xref format="dita" href="/latest/fonto-editor-352846dc93f6">Get started</xref>.</p></li></ul>
+      </prereq>
+      <context>
+        <p>This guide uses the base editor.</p>
+        <note><p>Masthead files live in <codeph>editor-masthead</codeph>.</p></note>
+      </context>
+      <steps><step><cmd>Do the thing.</cmd></step></steps>
+      <result><p>All done!</p></result>
+    </taskbody>
+  </task>`;
+  let md;
+  const warnings = captureWarnings(() => { md = xmlToMarkdown(xml, "guide/masthead"); });
+  assert.match(md, /\*\*Prerequisites\*\*\n\nYou need the following things before starting:/);
+  assert.match(md, /- A valid license\. \[Get started\]\(https:\/\/documentation\.fontoxml\.com\/latest\/fonto-editor-352846dc93f6\)\./);
+  assert.match(md, /\*\*Context\*\*\n\nThis guide uses the base editor\./);
+  assert.match(md, /> \*\*Note\*\*\n> Masthead files live in `editor-masthead`\./);
+  assert.match(md, /### Steps\n\n1\. Do the thing\./);
+  assert.match(md, /\*\*Result\*\*\n\nAll done!/);
+  assert.deepEqual(warnings.filter(w => w.type === "element_skipped"), []);
+});
+
 test("DITA topic: simpletable rendered as Markdown table with inline codeph", () => {
   const xml = `<topic id="t1">
     <title>Files</title>
