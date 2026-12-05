@@ -1113,7 +1113,7 @@ test("operation page: <returns> and <alternatives> render and log no skip warnin
   let md;
   const warnings = captureWarnings(() => { md = xmlToMarkdown(xml, "open-image-browser-modal-7d68b1d4b789"); });
   assert.match(md, /## Returns\n\n- `selectedImageId` \(`AssetId`\) — The remoteId of the selected image\./);
-  assert.match(md, /## Alternatives\n\n- `_insert-text-in-fds`\n- `_insert-text-in-content-view`/);
+  assert.match(md, /## Alternatives\n\nThis operation groups the following alternative operations:\n\n- `_insert-text-in-fds`\n- `_insert-text-in-content-view`/);
   assert.deepEqual(warnings.filter(w => w.type === "element_skipped"), []);
 });
 

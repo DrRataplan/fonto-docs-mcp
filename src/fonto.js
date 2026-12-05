@@ -570,10 +570,13 @@ function renderOperationPage(root, slug) {
     lines.push("");
   }
 
-  // <alternatives>: other operations that can be used for the same intent
+  // <alternatives>: this operation groups the following alternative operations
   const altNames = strs("alternatives/operation/name", root).map(s => s.trim()).filter(Boolean);
   if (altNames.length) {
-    lines.push("## Alternatives"); lines.push("");
+    lines.push("## Alternatives");
+    lines.push("");
+    lines.push("This operation groups the following alternative operations:");
+    lines.push("");
     for (const a of altNames) lines.push(`- \`${a}\``);
     lines.push("");
   }
